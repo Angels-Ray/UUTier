@@ -1,5 +1,7 @@
 [uu]
 # path = "/path/to/uu.json" # 不填时读取 $XDG_CONFIG_HOME/uutier/uu.json；XDG_CONFIG_HOME 未设置或不是绝对路径时读取 ~/.config/uutier/uu.json；填了必须是绝对路径
+# client_version = "4.48.4.0" # 写入 x-param-vn 和 User-Agent，默认 4.48.4.0
+# version_code = "4318"      # 写入 x-param-vc，默认 4318
 
 [turn]
 enabled = true

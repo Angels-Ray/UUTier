@@ -107,6 +107,7 @@ pub fn is_configuration_error(error: &TurnError) -> bool {
         TurnError::Json { .. }
             | TurnError::CredentialsIo { .. }
             | TurnError::InvalidCredentials { .. }
+            | TurnError::InvalidVersion
             | TurnError::MissingCredentials { .. }
             | TurnError::InsecurePermissions(_)
             | TurnError::InsecureDirectory(_)

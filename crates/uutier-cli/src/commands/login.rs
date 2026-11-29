@@ -9,9 +9,10 @@ use super::config;
 
 /// 执行扫码登录。
 pub async fn run(override_path: Option<&Path>, new_device: bool) -> Result<(), CommandError> {
-    let path = config::credentials_path(override_path)?;
+    let (path, uu) = config::load_uu(override_path)?;
     let options = LoginOptions {
         new_device,
+        version: uu.version(),
         ..LoginOptions::default()
     };
     login(options, &path).await.map_err(|err| {

@@ -3,7 +3,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use uutier_core::UutierConfig;
+use uutier_core::{UuConfig, UutierConfig};
 
 use super::CommandError;
 
@@ -21,21 +21,26 @@ pub fn load(override_path: Option<&Path>) -> Result<(PathBuf, UutierConfig), Com
     Ok((path, config))
 }
 
-/// 读取 `[uu] path`，不校验其他配置段。`login` 和 `logout` 只需要凭据路径。
-fn load_uu_path(override_path: Option<&Path>) -> Result<Option<PathBuf>, CommandError> {
+/// 读取 `[uu]` 和凭据路径，不校验其他配置段。`login` 和 `logout` 只需要这些字段。
+pub fn load_uu(override_path: Option<&Path>) -> Result<(PathBuf, UuConfig), CommandError> {
     let explicit = override_path.is_some();
     let path = resolve_path(override_path)?;
-    let text = match std::fs::metadata(&path) {
+    let uu = match std::fs::metadata(&path) {
         Ok(metadata) => {
             check_regular_file(&path, &metadata)?;
-            std::fs::read_to_string(&path).map_err(|err| cannot_read(&path, err))?
+            let text = std::fs::read_to_string(&path).map_err(|err| cannot_read(&path, err))?;
+            let config = UutierConfig::parse(&text)
+                .map_err(|err| CommandError::config(format!("{}: {err}", path.display())))?;
+            config
+                .uu
+                .validate_version()
+                .map_err(|err| CommandError::config(format!("{}: {err}", path.display())))?;
+            config.uu
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !explicit => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !explicit => UuConfig::default(),
         Err(err) => return Err(cannot_read(&path, err)),
     };
-    let config = UutierConfig::parse(&text)
-        .map_err(|err| CommandError::config(format!("{}: {err}", path.display())))?;
-    if let Some(configured) = &config.uu.path
+    if let Some(configured) = &uu.path
         && !configured.is_absolute()
     {
         return Err(CommandError::config(format!(
@@ -44,19 +49,21 @@ fn load_uu_path(override_path: Option<&Path>) -> Result<Option<PathBuf>, Command
             configured.display()
         )));
     }
-    Ok(config.uu.path)
-}
-
-/// 返回凭据文件路径。`uu.path` 优先，否则使用默认路径。
-pub fn credentials_path(override_path: Option<&Path>) -> Result<PathBuf, CommandError> {
-    let configured = load_uu_path(override_path)?;
-    configured
+    let credentials_path = uu
+        .path
+        .clone()
         .or_else(uutier_turn::default_credentials_path)
         .ok_or_else(|| {
             CommandError::config(
                 "cannot resolve credentials path: set HOME or XDG_CONFIG_HOME to an absolute path",
             )
-        })
+        })?;
+    Ok((credentials_path, uu))
+}
+
+/// 返回凭据文件路径。`uu.path` 优先，否则使用默认路径。
+pub fn credentials_path(override_path: Option<&Path>) -> Result<PathBuf, CommandError> {
+    Ok(load_uu(override_path)?.0)
 }
 
 /// 返回配置文件路径。

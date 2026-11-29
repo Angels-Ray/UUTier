@@ -46,8 +46,12 @@ listen_port = 12010
 | 字段 | 类型 | 默认值 | 含义 |
 |---|---|---|---|
 | `path` | path | 无 | 凭据文件路径，必须是绝对路径 |
+| `client_version` | string | `4.48.4.0` | 请求头 `x-param-vn` 的值，User-Agent 取前三个组件 |
+| `version_code` | string | `4318` | 请求头 `x-param-vc` 的值 |
 
 不填 `path` 时，`XDG_CONFIG_HOME` 已设置为绝对路径则读取 `$XDG_CONFIG_HOME/uutier/uu.json`，否则读取 `~/.config/uutier/uu.json`；填了 `path` 时只读取这个文件，`uutier login`、`uutier logout`、`uutier up`、`uutier doctor` 都使用这个路径。
+
+`client_version` 和 `version_code` 是点分隔的数字，`uutier login`、`uutier up`、`uutier doctor` 的 UU 请求都使用这两个值。
 
 `uutier login` 和 `uutier logout` 只使用 `[uu]`，不校验 `[network]` 和 `[turn]`，但配置文件仍需能解析。
 
@@ -105,6 +109,7 @@ TUN 设备名固定为 `uutier0`，状态文件和身份密钥的路径也是固
 - `network.mtu_bytes` 在 64 到 65427 byte 之间。
 - `network.listen_port` 在 1 到 65535 之间。
 - `uu.path` 是绝对路径。
+- `uu.client_version` 和 `uu.version_code` 是点分隔的数字。
 - `turn.request_timeout_s` 在 1 到 3600 s 之间。
 - `turn.mode` 为 `always` 时 `turn.enabled` 必须是 `true`。
 

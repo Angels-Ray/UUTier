@@ -3,7 +3,7 @@
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
-use uutier_core::{UuCredentials, UutierConfig};
+use uutier_core::{UuClientVersion, UuCredentials, UutierConfig};
 use uutier_node::{Identity, default_identity_path};
 use uutier_turn::{MAX_UUTIER_DEVICES, UuApi, uutier_devices};
 
@@ -22,7 +22,7 @@ pub async fn run(override_path: Option<&Path>) -> Result<(), CommandError> {
             if missing.is_empty() {
                 outln!("ok   credentials: {}", credentials_path.display())
                     .map_err(CommandError::output)?;
-                match check_uu(&credentials).await {
+                match check_uu(&credentials, config.uu.version()).await {
                     Ok(detail) => outln!("ok   uu api: {detail}").map_err(CommandError::output)?,
                     Err(UuCheckError::Api(err)) => {
                         outln!("fail uu api: {err}").map_err(CommandError::output)?;
@@ -98,8 +98,12 @@ enum UuCheckError {
     Devices(String),
 }
 
-async fn check_uu(credentials: &UuCredentials) -> Result<String, UuCheckError> {
-    let api = UuApi::new(credentials.clone()).map_err(|err| UuCheckError::Api(err.to_string()))?;
+async fn check_uu(
+    credentials: &UuCredentials,
+    version: UuClientVersion,
+) -> Result<String, UuCheckError> {
+    let api = UuApi::new(credentials.clone(), version)
+        .map_err(|err| UuCheckError::Api(err.to_string()))?;
     let list = api
         .device_list()
         .await

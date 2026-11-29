@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tracing::warn;
 use uuid::Uuid;
 
-use uutier_core::UuCredentials;
+use uutier_core::{UuClientVersion, UuCredentials};
 
 use crate::error::TurnError;
 use crate::store;
@@ -27,6 +27,8 @@ pub struct LoginOptions {
     pub timeout_s: u64,
     /// 忽略已保存的设备 ID，注册一个带 UUTier 标记的新设备。
     pub new_device: bool,
+    /// 发往 UU 云 API 的客户端版本。
+    pub version: UuClientVersion,
 }
 
 impl Default for LoginOptions {
@@ -34,6 +36,7 @@ impl Default for LoginOptions {
         Self {
             timeout_s: 300,
             new_device: false,
+            version: UuClientVersion::default(),
         }
     }
 }
@@ -99,7 +102,7 @@ async fn login_inner(
     }
 
     if credentials.device_id.is_empty() {
-        let api = UuApi::anonymous(credentials.clone())?;
+        let api = UuApi::anonymous(credentials.clone(), options.version.clone())?;
         let identity = credentials.clone();
         let body = tokio::task::spawn_blocking(move || device_body(&identity))
             .await
@@ -122,7 +125,7 @@ async fn login_inner(
     // 先保存设备身份。中途退出后，下次登录沿用同一个设备。
     store::save(credentials_path, &credentials)?;
 
-    let api = UuApi::anonymous(credentials.clone())?;
+    let api = UuApi::anonymous(credentials.clone(), options.version.clone())?;
     let Some(deadline) =
         tokio::time::Instant::now().checked_add(Duration::from_secs(options.timeout_s.max(1)))
     else {

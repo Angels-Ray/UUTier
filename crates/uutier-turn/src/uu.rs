@@ -9,7 +9,7 @@ use reqwest::Method;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use sha2::Sha256;
-use uutier_core::{REDACTED, UuCredentials};
+use uutier_core::{REDACTED, UuClientVersion, UuCredentials};
 
 use crate::error::TurnError;
 
@@ -19,18 +19,14 @@ pub const UU_API_BASE: &str = "https://api.nrd.nie.163.com";
 /// UUTier 设备的别名前缀。只有别名以此开头的设备参与组网。
 pub const DEVICE_ALIAS_PREFIX: &str = "uutier-";
 
-/// 请求签名用到的固定头。
-const FIXED_PARAMS: [(&str, &str); 7] = [
+/// 请求签名用到的固定头。版本头由 [`UuClientVersion`] 提供。
+const FIXED_PARAMS: [(&str, &str); 5] = [
     ("x-param-plat", "1"),
-    ("x-param-vn", "4.42.0.2770"),
-    ("x-param-vc", "2770"),
     ("x-param-pkgn", "com.netease.gameviewer"),
     ("x-param-chn", "gwqd"),
     ("x-param-lang", "zh-CN"),
     ("x-param-cnt", "CN"),
 ];
-
-const USER_AGENT: &str = "UURemote/4.42.0 (Windows NT 10.0; Win64; x64)";
 const TOKEN_INVALID: i64 = 1120;
 const HOST_OFFLINE: i64 = 2001;
 const HOST_BUSY: i64 = 2002;
@@ -173,30 +169,41 @@ fn is_desktop(platform: Option<i64>) -> bool {
 /// 已签名的 UU REST 客户端。
 pub struct UuApi {
     credentials: UuCredentials,
+    version: UuClientVersion,
     http: reqwest::Client,
 }
 
 impl UuApi {
     /// 创建客户端。凭据必须包含必填字段。
-    pub fn new(credentials: UuCredentials) -> Result<Self, TurnError> {
+    pub fn new(credentials: UuCredentials, version: UuClientVersion) -> Result<Self, TurnError> {
         let missing = credentials.missing_fields();
         if !missing.is_empty() {
             return Err(TurnError::MissingCredentials { fields: missing });
         }
-        Self::build(credentials)
+        Self::build(credentials, version)
     }
 
     /// 创建登录前使用的客户端。token 和 csrf 可以为空。
-    pub(crate) fn anonymous(credentials: UuCredentials) -> Result<Self, TurnError> {
-        Self::build(credentials)
+    pub(crate) fn anonymous(
+        credentials: UuCredentials,
+        version: UuClientVersion,
+    ) -> Result<Self, TurnError> {
+        Self::build(credentials, version)
     }
 
-    fn build(credentials: UuCredentials) -> Result<Self, TurnError> {
+    fn build(credentials: UuCredentials, version: UuClientVersion) -> Result<Self, TurnError> {
+        if !version.is_valid() {
+            return Err(TurnError::InvalidVersion);
+        }
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|_| TurnError::InvalidResponse)?;
-        Ok(Self { credentials, http })
+        Ok(Self {
+            credentials,
+            version,
+            http,
+        })
     }
 
     /// 发送签名 POST，返回原始 HTTP 状态和 JSON。登录接口需要自行解释错误码。
@@ -327,6 +334,8 @@ impl UuApi {
         for (key, value) in FIXED_PARAMS {
             params.insert(key.to_owned(), value.to_owned());
         }
+        params.insert("x-param-vn".to_owned(), self.version.client_version.clone());
+        params.insert("x-param-vc".to_owned(), self.version.version_code.clone());
         for (key, value) in [
             ("x-param-client-id", &self.credentials.client_id),
             ("x-param-device-id", &self.credentials.device_id),
@@ -352,7 +361,9 @@ impl UuApi {
         let mut headers = HeaderMap::new();
         headers.insert("Content-Type", HeaderValue::from_static("application/json"));
         headers.insert("Accept", HeaderValue::from_static("application/json"));
-        headers.insert("User-Agent", HeaderValue::from_static(USER_AGENT));
+        let user_agent = HeaderValue::from_str(&self.version.user_agent())
+            .map_err(|_| TurnError::InvalidVersion)?;
+        headers.insert("User-Agent", user_agent);
         if !self.credentials.token.is_empty() {
             headers.insert(
                 "Authorization",
@@ -523,6 +534,49 @@ fn path_segment(value: &str) -> Result<String, TurnError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_credentials() -> UuCredentials {
+        UuCredentials {
+            user_id: "user".to_owned(),
+            device_id: "device".to_owned(),
+            client_id: "client".to_owned(),
+            system_id: "system".to_owned(),
+            machine_guid: "machine".to_owned(),
+            token: "token".to_owned(),
+            csrf: "csrf".to_owned(),
+            sign_key: String::new(),
+        }
+    }
+
+    #[test]
+    fn headers_use_configured_client_version() {
+        let version = UuClientVersion {
+            client_version: "4.48.4.0".to_owned(),
+            version_code: "4400".to_owned(),
+        };
+        let api = UuApi::new(test_credentials(), version).unwrap();
+        let headers = api
+            .build_headers("POST", "/api/v1/room/create", "{}")
+            .unwrap();
+        assert_eq!(headers["x-param-vn"].to_str().unwrap(), "4.48.4.0");
+        assert_eq!(headers["x-param-vc"].to_str().unwrap(), "4400");
+        assert_eq!(
+            headers["user-agent"].to_str().unwrap(),
+            "UURemote/4.48.4 (Windows NT 10.0; Win64; x64)"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_client_version() {
+        let version = UuClientVersion {
+            client_version: "4 48".to_owned(),
+            version_code: "4318".to_owned(),
+        };
+        assert!(matches!(
+            UuApi::new(test_credentials(), version),
+            Err(TurnError::InvalidVersion)
+        ));
+    }
 
     #[test]
     fn signature_covers_params_path_and_body() {

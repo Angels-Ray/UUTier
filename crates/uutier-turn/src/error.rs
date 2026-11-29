@@ -29,6 +29,9 @@ pub enum TurnError {
     #[error("credentials field {field} cannot be sent in an HTTP header")]
     InvalidCredentials { field: &'static str },
 
+    #[error("UU client version must be dot-separated numbers")]
+    InvalidVersion,
+
     #[error("credentials file {0} is accessible by group or others, expected 0600")]
     InsecurePermissions(PathBuf),
 

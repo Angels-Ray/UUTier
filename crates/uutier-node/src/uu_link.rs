@@ -110,7 +110,7 @@ impl UuRuntime {
     ) -> Result<Self, NodeError> {
         let credentials = load_credentials(config)?;
         let local_device_id = credentials.device_id.clone();
-        let api = Arc::new(UuApi::new(credentials)?);
+        let api = Arc::new(UuApi::new(credentials, config.uu.version())?);
         let list = api.device_list().await?;
         let local = list
             .local(&local_device_id)

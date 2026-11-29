@@ -34,6 +34,12 @@ pub const MIN_SECRET_BYTES: usize = 16;
 /// 输出配置时替换秘密字段的文本。
 pub const REDACTED: &str = "***";
 
+/// 默认报告的 UU 客户端版本。
+pub const DEFAULT_UU_CLIENT_VERSION: &str = "4.48.4.0";
+
+/// 默认报告的 UU 客户端版本号。
+pub const DEFAULT_UU_VERSION_CODE: &str = "4318";
+
 /// UUTier 配置。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +105,7 @@ impl UutierConfig {
                 "network.listen_port is 0, expected 1..=65535".to_owned(),
             ));
         }
+        self.uu.validate_version()?;
         if let Some(path) = &self.uu.path
             && !path.is_absolute()
         {
@@ -157,12 +164,102 @@ impl UutierConfig {
 }
 
 /// UU 凭据配置。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct UuConfig {
     /// 凭据文件路径。不填时使用 `~/.config/uutier/uu.json`。
     #[serde(default)]
     pub path: Option<PathBuf>,
+    /// 请求头 `x-param-vn` 的值，User-Agent 取前三个组件。
+    #[serde(default = "default_uu_client_version")]
+    pub client_version: String,
+    /// 请求头 `x-param-vc` 的值。
+    #[serde(default = "default_uu_version_code")]
+    pub version_code: String,
+}
+
+impl Default for UuConfig {
+    fn default() -> Self {
+        Self {
+            path: None,
+            client_version: default_uu_client_version(),
+            version_code: default_uu_version_code(),
+        }
+    }
+}
+
+impl UuConfig {
+    /// 校验版本字段。`uutier login` 不校验其他配置段。
+    pub fn validate_version(&self) -> Result<(), CoreError> {
+        for (field, value) in [
+            ("uu.client_version", &self.client_version),
+            ("uu.version_code", &self.version_code),
+        ] {
+            if !is_dot_number(value) {
+                return Err(CoreError::ConfigInvalid(format!(
+                    "{field} {value:?} must be dot-separated numbers"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// 返回发往 UU 云 API 的客户端版本。
+    pub fn version(&self) -> UuClientVersion {
+        UuClientVersion {
+            client_version: self.client_version.clone(),
+            version_code: self.version_code.clone(),
+        }
+    }
+}
+
+/// 发给 UU 云 API 的客户端版本。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UuClientVersion {
+    /// 请求头 `x-param-vn` 的值。
+    pub client_version: String,
+    /// 请求头 `x-param-vc` 的值。
+    pub version_code: String,
+}
+
+impl Default for UuClientVersion {
+    fn default() -> Self {
+        Self {
+            client_version: default_uu_client_version(),
+            version_code: default_uu_version_code(),
+        }
+    }
+}
+
+impl UuClientVersion {
+    /// 返回 User-Agent，版本取 `client_version` 前三个组件。
+    pub fn user_agent(&self) -> String {
+        let short = self
+            .client_version
+            .split('.')
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(".");
+        let version = if short.is_empty() {
+            &self.client_version
+        } else {
+            &short
+        };
+        format!("UURemote/{version} (Windows NT 10.0; Win64; x64)")
+    }
+
+    /// 两个字段都是点分隔的数字。
+    pub fn is_valid(&self) -> bool {
+        is_dot_number(&self.client_version) && is_dot_number(&self.version_code)
+    }
+}
+
+/// 版本由点分隔的数字组成，写入 HTTP 头。
+fn is_dot_number(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// TURN 配置。
@@ -321,6 +418,14 @@ fn default_network_name() -> String {
     DEFAULT_NETWORK_NAME.to_owned()
 }
 
+fn default_uu_client_version() -> String {
+    DEFAULT_UU_CLIENT_VERSION.to_owned()
+}
+
+fn default_uu_version_code() -> String {
+    DEFAULT_UU_VERSION_CODE.to_owned()
+}
+
 fn default_mtu_bytes() -> u16 {
     DEFAULT_MTU_BYTES
 }
@@ -358,6 +463,8 @@ listen_port = 12010
     fn parses_config_with_defaults() {
         let config = UutierConfig::parse(SAMPLE).unwrap();
         assert_eq!(config.uu.path, None);
+        assert_eq!(config.uu.client_version, DEFAULT_UU_CLIENT_VERSION);
+        assert_eq!(config.uu.version_code, DEFAULT_UU_VERSION_CODE);
         assert_eq!(config.turn.mode, TurnMode::DirectFirst);
         assert_eq!(config.turn.request_timeout_s, 5);
         assert_eq!(config.network.mtu_bytes, DEFAULT_MTU_BYTES);
@@ -472,6 +579,59 @@ listen_port = 12010
                 "timeout {timeout} was accepted"
             );
         }
+    }
+
+    #[test]
+    fn parses_uu_client_version() {
+        let text =
+            format!("{SAMPLE}\n[uu]\nclient_version = \"4.48.4.0\"\nversion_code = \"4400\"\n");
+        let config = UutierConfig::parse(&text).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.uu.client_version, "4.48.4.0");
+        assert_eq!(config.uu.version_code, "4400");
+        assert_eq!(
+            config.uu.version().user_agent(),
+            "UURemote/4.48.4 (Windows NT 10.0; Win64; x64)"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_uu_client_version() {
+        for (field, value) in [
+            ("client_version", ""),
+            ("client_version", "4..48"),
+            ("client_version", "4.48.4 "),
+            ("client_version", "v4.48.4"),
+            ("version_code", ""),
+            ("version_code", "43 18"),
+        ] {
+            let text = format!("{SAMPLE}\n[uu]\n{field} = {value:?}\n");
+            assert!(
+                UutierConfig::parse(&text).unwrap().validate().is_err(),
+                "{field} {value:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn user_agent_uses_first_three_version_components() {
+        let version = UuClientVersion {
+            client_version: "4.48.4.0".to_owned(),
+            version_code: "4318".to_owned(),
+        };
+        assert_eq!(
+            version.user_agent(),
+            "UURemote/4.48.4 (Windows NT 10.0; Win64; x64)"
+        );
+
+        let version = UuClientVersion {
+            client_version: "4.48".to_owned(),
+            version_code: "4318".to_owned(),
+        };
+        assert_eq!(
+            version.user_agent(),
+            "UURemote/4.48 (Windows NT 10.0; Win64; x64)"
+        );
     }
 
     #[test]
