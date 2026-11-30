@@ -31,7 +31,7 @@ usage() {
   help        显示帮助
 
 选项：
-  --version VERSION  安装指定版本，例如 0.0.1
+  --version VERSION  安装指定版本，例如 0.0.2
   --prefix DIR       安装目录；默认使用现有 uutier 所在目录
   --libc gnu|musl    选择 gnu 或 musl 构建；默认按 ldd 判断
   --no-service       不安装系统服务
